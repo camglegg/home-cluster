@@ -2,7 +2,7 @@
 #   - lets the GPU use 96 GiB of system RAM (GTT), then reboots if that changed
 #   - llama-server (llama.cpp on Vulkan/RADV): OpenAI-compatible API on :8080
 #   - ComfyUI (PyTorch on ROCm, AMD's gfx1151 wheels): image and 3D generation on :8188,
-#     with the ComfyUI-3D-rocm node pack for image -> PBR-textured 3D models
+#     with the ComfyUI-3D-rocm node pack for image -> PBR-textured 3D models, and FLUX 3 Image Klein
 # Both run as systemd services under the "ai" user; models live under /srv/ai.
 #
 # Run from the repo root (asks for camglegg's sudo password):
@@ -80,6 +80,23 @@
         dir: hunyuan3d/dinov2-giant
         allow: ["*.json", "*.safetensors", "*.txt"]
         check: config.json
+
+    # Single files from Hugging Face repos laid out like ComfyUI's models/ folder (diffusion_models/, text_encoders/,
+    # vae/), downloaded as the ai user. Gated repos need the ai user logged in to Hugging Face (see README).
+    comfyui_hf_files:
+      # FLUX 3 Image Klein, ~50 GB at full precision (bf16). FLUX Kommunity License: outputs may be used commercially
+      # only while yearly revenue is under US$5M, each output is reviewed or filtered for unlawful or infringing
+      # content before it is shared, and AI use is disclosed where the law requires it.
+      - repo: black-forest-labs/flux-3-image-klein-comfy
+        file: diffusion_models/flux3-image-klein-bf16.safetensors        # distilled: 16 steps, no CFG
+      - repo: black-forest-labs/flux-3-image-klein-comfy
+        file: diffusion_models/flux3-image-klein-base-bf16.safetensors   # base: 50 steps with CFG and negative prompt
+      - repo: black-forest-labs/flux-3-image-klein-comfy
+        file: text_encoders/qwen3vl_4b_bf16.safetensors
+      - repo: black-forest-labs/flux-3-image-klein-comfy
+        file: text_encoders/qwen3.5_9b_flux3_prompt_upsampler_bf16.safetensors  # expands short prompts into captions
+      - repo: black-forest-labs/flux-3-image-klein-comfy
+        file: vae/flux2-vae.safetensors
 
   tasks:
     # ---------------- GPU memory ----------------
@@ -290,6 +307,24 @@
       loop: "{{ comfyui_hf_snapshots }}"
       loop_control:
         label: "{{ item.repo }}"
+      become_user: "{{ ai_user }}"
+
+    - name: Download ComfyUI model files from Hugging Face (gated repos fail until the ai user is logged in)
+      ansible.builtin.command:
+        argv:
+          - "{{ ai_home }}/comfyui-venv/bin/python"
+          - -c
+          - |
+            import sys
+            from huggingface_hub import hf_hub_download
+            hf_hub_download(repo_id=sys.argv[1], filename=sys.argv[2], local_dir=sys.argv[3])
+          - "{{ item.repo }}"
+          - "{{ item.file }}"
+          - "{{ ai_home }}/ComfyUI/models"
+        creates: "{{ ai_home }}/ComfyUI/models/{{ item.file }}"
+      loop: "{{ comfyui_hf_files }}"
+      loop_control:
+        label: "{{ item.file | basename }}"
       become_user: "{{ ai_user }}"
 
     - name: Install the ComfyUI systemd unit
