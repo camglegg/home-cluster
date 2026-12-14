@@ -127,6 +127,10 @@
           - python3-venv
           - git
           - acl   # lets Ansible run tasks as the unprivileged ai user
+          # pymeshlab (Hunyuan3D painter) bundles Qt and GLU, which link these system libraries
+          - libgl1
+          - libopengl0
+          - libfontconfig1
         state: present
         update_cache: yes
 
