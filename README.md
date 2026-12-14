@@ -15,7 +15,7 @@ Files related to my home cluster
   ssh -t camglegg@192.168.0.126 'sudo -u ai env HF_HOME=/srv/ai/.cache/huggingface /srv/ai/comfyui-venv/bin/python -c "from huggingface_hub import login; login(add_to_git_credential=False)"'
   ```
 
-  In ComfyUI open *Templates → FLUX 3 Image Klein* (base, 50 steps) or *FLUX 3 Image Klein Distilled* (16 steps) and switch the model dropdowns to the `bf16` files; the templates default to int8 copies that aren't downloaded. The FLUX Kommunity License allows commercial use of the images only while yearly revenue is under US$5M, with each image reviewed or filtered before it's shared and AI use disclosed where the law requires it.
+  In ComfyUI open *Templates → FLUX 3 Image Klein* (base, 50 steps) or *FLUX 3 Image Klein Distilled* (16 steps) and switch the model dropdowns to the `bf16` files; the templates default to int8 copies that aren't downloaded. The FLUX Kommunity License allows commercial use of the images only while yearly revenue is under US$5M, with each image reviewed or filtered before it's shared and AI use disclosed where the law requires it. To generate images from another machine or a Claude Code session, use [`clients/flux3-klein`](clients/flux3-klein/): a standard-library script and a brief on the API, models and settings.
 
 ```bash
 ansible-playbook -i inventory/framework playbooks/local_ai.yml -K
