@@ -1,0 +1,19 @@
+# Managed by Ansible (home-cluster/playbooks/local_ai.yml)
+[Unit]
+Description=ComfyUI on ROCm (image and 3D generation on :{{ comfyui_port }})
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User={{ ai_user }}
+Group={{ ai_user }}
+SupplementaryGroups=render video
+WorkingDirectory={{ ai_home }}/ComfyUI
+# Lets PyTorch use its flash-attention kernels on RDNA 3.5 (gfx1151).
+Environment=TORCH_ROCM_AOTRITON_ENABLE_EXPERIMENTAL=1
+ExecStart={{ ai_home }}/comfyui-venv/bin/python main.py --listen 0.0.0.0 --port {{ comfyui_port }}
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

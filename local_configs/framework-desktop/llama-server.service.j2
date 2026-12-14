@@ -1,0 +1,20 @@
+# Managed by Ansible (home-cluster/playbooks/local_ai.yml)
+[Unit]
+Description=llama.cpp server on Vulkan (OpenAI-compatible API on :{{ llama_port }})
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User={{ ai_user }}
+Group={{ ai_user }}
+SupplementaryGroups=render video
+WorkingDirectory={{ ai_home }}
+Environment=LLAMA_CACHE={{ ai_home }}/models
+# Router mode: no model on the command line; models come from the preset file and load on
+# the first request that names them. Idle models are unloaded to free memory for ComfyUI.
+ExecStart=/opt/llama.cpp/current/llama-server --host 0.0.0.0 --port {{ llama_port }} --models-preset /etc/llama-server/models.ini --models-max {{ llama_models_max }} --sleep-idle-seconds {{ llama_sleep_idle_seconds }}
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

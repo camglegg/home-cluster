@@ -1,2 +1,4 @@
 # Be Careful running the command some parts have not been tested...
 ansible-playbook -i ~/Documents/Ansible/inventory/hosts -u ubuntu -kK ~/Documents/Ansible/playbooks/lxd_cluster_install.yaml
+# Local AI on framework-desktop (192.168.0.126). Asks for camglegg's sudo password; may reboot the box.
+ansible-playbook -i inventory/framework playbooks/local_ai.yml -K
