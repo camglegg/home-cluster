@@ -1,7 +1,8 @@
 # Set up framework-desktop (Ryzen AI Max+ 395, Radeon 8060S / gfx1151, 128 GB) to run local AI:
 #   - lets the GPU use 96 GiB of system RAM (GTT), then reboots if that changed
 #   - llama-server (llama.cpp on Vulkan/RADV): OpenAI-compatible API on :8080
-#   - ComfyUI (PyTorch on ROCm, AMD's gfx1151 wheels): image and 3D generation on :8188
+#   - ComfyUI (PyTorch on ROCm, AMD's gfx1151 wheels): image and 3D generation on :8188,
+#     with the ComfyUI-3D-rocm node pack for image -> PBR-textured 3D models
 # Both run as systemd services under the "ai" user; models live under /srv/ai.
 #
 # Run from the repo root (asks for camglegg's sudo password):
@@ -44,6 +45,41 @@
       - torch==2.11.0+rocm7.13.0
       - torchvision==0.26.0+rocm7.13.0
       - torchaudio==2.11.0+rocm7.13.0
+
+    # ComfyUI custom node packs, each pinned to a commit whose code was reviewed before adding it.
+    comfyui_custom_nodes:
+      # Image to PBR-textured 3D: TripoSG mesh, or ComfyUI's Hunyuan3D-2.1 shape, then the Hunyuan3D-2.1 painter.
+      # Pure PyTorch, no CUDA/C++ extensions. https://github.com/TwelveNights/ComfyUI-3D-rocm
+      - name: ComfyUI-3D-rocm
+        repo: https://github.com/TwelveNights/ComfyUI-3D-rocm.git
+        version: 712acffbea502941a3be986f25e69b007b98afc1   # v1.0.5
+
+    # Model files ComfyUI's workflows load from models/<dir>/.
+    comfyui_models:
+      - dir: checkpoints      # Hunyuan3D-2.1 shape, ~7.4 GB
+        url: https://huggingface.co/Comfy-Org/Hunyuan-3D-2.1/resolve/main/hunyuan_3d_v2.1.safetensors
+        checksum: sha256:5f21e98a6cb99b13b5e224abaee33929570fff7af2b6a0060001559a04ba9d72
+      - dir: background_removal   # BiRefNet, ~0.4 GB
+        url: https://huggingface.co/Comfy-Org/BiRefNet/resolve/main/background_removal/birefnet.safetensors
+        checksum: sha256:9ab37426bf4de0567af6b5d21b16151357149139362e6e8992021b8ce356a154
+      - dir: upscale_models   # Real-ESRGAN x4, used by the painter
+        url: https://github.com/xinntao/Real-ESRGAN/releases/download/v0.1.0/RealESRGAN_x4plus.pth
+
+    # Hugging Face repos ComfyUI-3D-rocm would fetch on its first run (~19 GB); fetched here so the first run doesn't
+    # sit for 15+ minutes. Same repos, filters and folders as its nodes.py; `check` is the file it looks for.
+    comfyui_hf_snapshots:
+      - repo: VAST-AI/TripoSG
+        dir: triposg/TripoSG
+        check: model_index.json
+      - repo: tencent/Hunyuan3D-2.1
+        dir: hunyuan3d/Hunyuan3D-2.1
+        allow: ["hunyuan3d-paintpbr-v2-1/*"]
+        ignore: ["*.py"]
+        check: hunyuan3d-paintpbr-v2-1/model_index.json
+      - repo: facebook/dinov2-giant
+        dir: hunyuan3d/dinov2-giant
+        allow: ["*.json", "*.safetensors", "*.txt"]
+        check: config.json
 
   tasks:
     # ---------------- GPU memory ----------------
@@ -195,6 +231,66 @@
         extra_args: "-c {{ ai_home }}/torch-constraints.txt --extra-index-url {{ torch_index }}"
       become_user: "{{ ai_user }}"
       notify: restart comfyui
+
+    - name: Check out ComfyUI custom nodes at their pinned commits
+      ansible.builtin.git:
+        repo: "{{ item.repo }}"
+        dest: "{{ ai_home }}/ComfyUI/custom_nodes/{{ item.name }}"
+        version: "{{ item.version }}"
+      loop: "{{ comfyui_custom_nodes }}"
+      loop_control:
+        label: "{{ item.name }}"
+      become_user: "{{ ai_user }}"
+      notify: restart comfyui
+
+    - name: Install the custom nodes' requirements (torch stays pinned)
+      ansible.builtin.pip:
+        requirements: "{{ ai_home }}/ComfyUI/custom_nodes/{{ item.name }}/requirements.txt"
+        virtualenv: "{{ ai_home }}/comfyui-venv"
+        extra_args: "-c {{ ai_home }}/torch-constraints.txt --extra-index-url {{ torch_index }}"
+      loop: "{{ comfyui_custom_nodes }}"
+      loop_control:
+        label: "{{ item.name }}"
+      become_user: "{{ ai_user }}"
+      notify: restart comfyui
+
+    - name: Create the ComfyUI model folders
+      ansible.builtin.file:
+        path: "{{ ai_home }}/ComfyUI/models/{{ item }}"
+        state: directory
+        mode: '0755'
+      loop: "{{ comfyui_models | map(attribute='dir') | unique }}"
+      become_user: "{{ ai_user }}"
+
+    - name: Download ComfyUI model files
+      ansible.builtin.get_url:
+        url: "{{ item.url }}"
+        dest: "{{ ai_home }}/ComfyUI/models/{{ item.dir }}/{{ item.url | basename }}"
+        checksum: "{{ item.checksum | default(omit) }}"
+        mode: '0644'
+        timeout: 60
+      loop: "{{ comfyui_models }}"
+      loop_control:
+        label: "{{ item.dir }}/{{ item.url | basename }}"
+      become_user: "{{ ai_user }}"
+
+    - name: Fetch the 3D nodes' Hugging Face models ahead of their first run
+      ansible.builtin.command:
+        argv:
+          - "{{ ai_home }}/comfyui-venv/bin/python"
+          - -c
+          - |
+            import json, sys
+            from huggingface_hub import snapshot_download
+            a = json.loads(sys.argv[1])
+            snapshot_download(repo_id=a["repo"], local_dir=a["dir"],
+                              allow_patterns=a.get("allow"), ignore_patterns=a.get("ignore"))
+          - "{{ item | combine({'dir': ai_home ~ '/ComfyUI/models/' ~ item.dir}) | to_json }}"
+        creates: "{{ ai_home }}/ComfyUI/models/{{ item.dir }}/{{ item.check }}"
+      loop: "{{ comfyui_hf_snapshots }}"
+      loop_control:
+        label: "{{ item.repo }}"
+      become_user: "{{ ai_user }}"
 
     - name: Install the ComfyUI systemd unit
       ansible.builtin.template:
