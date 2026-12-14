@@ -1,0 +1,12 @@
+; Managed by Ansible (home-cluster/playbooks/local_ai.yml). Edit llama_models there, not here.
+; Models llama-server's router can load on demand. Each is downloaded from Hugging Face
+; into {{ ai_home }}/models the first time it is requested.
+version = 1
+
+{% for m in llama_models %}
+[{{ m.name }}]
+hf-repo = {{ m.hf_repo }}
+hf-file = {{ m.hf_file }}
+c = {{ m.ctx }}
+
+{% endfor %}

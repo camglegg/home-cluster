@@ -1,0 +1,254 @@
+# Set up framework-desktop (Ryzen AI Max+ 395, Radeon 8060S / gfx1151, 128 GB) to run local AI:
+#   - lets the GPU use 96 GiB of system RAM (GTT), then reboots if that changed
+#   - llama-server (llama.cpp on Vulkan/RADV): OpenAI-compatible API on :8080
+#   - ComfyUI (PyTorch on ROCm, AMD's gfx1151 wheels): image and 3D generation on :8188
+# Both run as systemd services under the "ai" user; models live under /srv/ai.
+#
+# Run from the repo root (asks for camglegg's sudo password):
+#   ansible-playbook -i inventory/framework playbooks/local_ai.yml -K
+#
+# The reboot takes every MicroK8s app on this box down for a few minutes.
+- hosts: framework
+  become: yes
+  vars:
+    # GTT ceiling in 4 KiB pages. 96 GiB = 96 * 262144. The kernel default is half of RAM.
+    gtt_pages: 25165824
+
+    ai_user: ai
+    # Fixed and outside the system range: Ubuntu's next free system UID here was 999, which the
+    # Postgres, Redis and Argo CD containers also run as, so the services could signal them.
+    ai_uid: 2500
+    ai_home: /srv/ai
+    lan_cidr: 192.168.0.0/24
+
+    llama_build: b13267
+    llama_sha256: b91f950c9b3329854237c8eb530081897964c5c2fad1d5fd97aad05754e1c9ea
+    llama_port: 8080
+    llama_models_max: 2
+    llama_sleep_idle_seconds: 1800
+    llama_models:
+      - name: gpt-oss-20b
+        hf_repo: ggml-org/gpt-oss-20b-GGUF
+        hf_file: gpt-oss-20b-MXFP4.gguf      # ~12 GB
+        ctx: 65536
+      - name: gpt-oss-120b
+        hf_repo: ggml-org/gpt-oss-120b-GGUF
+        hf_file: gpt-oss-120b-MXFP4.gguf     # ~63 GB
+        ctx: 65536
+
+    comfyui_version: v0.48.0
+    comfyui_port: 8188
+    # AMD's stable PyTorch wheels for gfx1151. They bundle the ROCm runtime, so no system ROCm.
+    torch_index: https://repo.amd.com/rocm/whl/gfx1151/
+    torch_packages:
+      - torch==2.11.0+rocm7.13.0
+      - torchvision==0.26.0+rocm7.13.0
+      - torchaudio==2.11.0+rocm7.13.0
+
+  tasks:
+    # ---------------- GPU memory ----------------
+    - name: Let the GPU use {{ gtt_pages * 4096 // 1073741824 }} GiB of system RAM (GTT), per AMD's Strix Halo guide
+      ansible.builtin.copy:
+        dest: /etc/modprobe.d/ttm.conf
+        content: |
+          # Managed by Ansible (home-cluster/playbooks/local_ai.yml)
+          # GTT ceiling for the Radeon 8060S in 4 KiB pages ({{ gtt_pages * 4096 // 1073741824 }} GiB)
+          options ttm pages_limit={{ gtt_pages }} page_pool_size={{ gtt_pages }}
+        owner: root
+        group: root
+        mode: '0644'
+      register: ttm_conf
+
+    - name: Rebuild the initramfs so ttm gets the new limit at boot
+      ansible.builtin.command: update-initramfs -u
+      when: ttm_conf.changed
+
+    # ---------------- Packages and user ----------------
+    - name: Install Vulkan (RADV), OpenMP for llama.cpp, and Python venv support for ComfyUI
+      ansible.builtin.apt:
+        name:
+          - mesa-vulkan-drivers
+          - libvulkan1
+          - vulkan-tools
+          - libgomp1
+          - python3-venv
+          - git
+          - acl   # lets Ansible run tasks as the unprivileged ai user
+        state: present
+        update_cache: yes
+
+    - name: Look up the ai user
+      ansible.builtin.getent:
+        database: passwd
+        key: "{{ ai_user }}"
+        fail_key: false
+
+    - name: Stop the AI services before moving the ai user to UID {{ ai_uid }}
+      ansible.builtin.systemd_service:
+        name: "{{ item }}"
+        state: stopped
+      loop: [llama-server, comfyui]
+      when: (ansible_facts.getent_passwd.get(ai_user) or [none, ai_uid])[1] | int != ai_uid
+
+    - name: Create the ai group
+      ansible.builtin.group:
+        name: "{{ ai_user }}"
+        gid: "{{ ai_uid }}"
+
+    - name: Create the ai service user (render and video give it the GPU)
+      ansible.builtin.user:
+        name: "{{ ai_user }}"
+        uid: "{{ ai_uid }}"
+        group: "{{ ai_user }}"
+        home: "{{ ai_home }}"
+        create_home: yes
+        shell: /usr/sbin/nologin
+        groups: [render, video]
+        append: yes
+      register: ai_user_result
+
+    - name: Give everything under {{ ai_home }} to the ai user after a UID change
+      ansible.builtin.command: chown -R {{ ai_user }}:{{ ai_user }} {{ ai_home }}
+      when: ai_user_result.changed
+
+    - name: Let {{ ansible_user }} use the GPU too (vulkaninfo, testing)
+      ansible.builtin.user:
+        name: "{{ ansible_user }}"
+        groups: [render, video]
+        append: yes
+
+    # ---------------- llama.cpp ----------------
+    - name: Create /opt/llama.cpp and /etc/llama-server
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: directory
+        mode: '0755'
+      loop: [/opt/llama.cpp, /etc/llama-server]
+
+    - name: Download llama.cpp {{ llama_build }} (Vulkan build)
+      ansible.builtin.get_url:
+        url: "https://github.com/ggml-org/llama.cpp/releases/download/{{ llama_build }}/llama-{{ llama_build }}-bin-ubuntu-vulkan-x64.tar.gz"
+        dest: "/opt/llama.cpp/llama-{{ llama_build }}-vulkan.tar.gz"
+        checksum: "sha256:{{ llama_sha256 }}"
+        mode: '0644'
+
+    - name: Unpack llama.cpp
+      ansible.builtin.unarchive:
+        src: "/opt/llama.cpp/llama-{{ llama_build }}-vulkan.tar.gz"
+        dest: /opt/llama.cpp
+        remote_src: yes
+        owner: root
+        group: root
+        creates: "/opt/llama.cpp/llama-{{ llama_build }}/llama-server"
+
+    - name: Point /opt/llama.cpp/current at {{ llama_build }}
+      ansible.builtin.file:
+        src: "/opt/llama.cpp/llama-{{ llama_build }}"
+        dest: /opt/llama.cpp/current
+        state: link
+      notify: restart llama-server
+
+    - name: Write the llama-server model presets
+      ansible.builtin.template:
+        src: "{{ playbook_dir }}/../local_configs/framework-desktop/llama-models.ini.j2"
+        dest: /etc/llama-server/models.ini
+        mode: '0644'
+      notify: restart llama-server
+
+    - name: Install the llama-server systemd unit
+      ansible.builtin.template:
+        src: "{{ playbook_dir }}/../local_configs/framework-desktop/llama-server.service.j2"
+        dest: /etc/systemd/system/llama-server.service
+        mode: '0644'
+      notify: restart llama-server
+
+    # ---------------- ComfyUI ----------------
+    - name: Check out ComfyUI {{ comfyui_version }}
+      ansible.builtin.git:
+        repo: https://github.com/Comfy-Org/ComfyUI.git
+        dest: "{{ ai_home }}/ComfyUI"
+        version: "{{ comfyui_version }}"
+        depth: 1
+      become_user: "{{ ai_user }}"
+      notify: restart comfyui
+
+    - name: Install PyTorch on ROCm for gfx1151 into the ComfyUI venv (several GB)
+      ansible.builtin.pip:
+        name: "{{ torch_packages }}"
+        virtualenv: "{{ ai_home }}/comfyui-venv"
+        virtualenv_command: /usr/bin/python3 -m venv
+        extra_args: "--index-url {{ torch_index }}"
+      become_user: "{{ ai_user }}"
+      notify: restart comfyui
+
+    - name: Pin torch so ComfyUI's requirements can't swap in a CUDA or CPU build
+      ansible.builtin.copy:
+        dest: "{{ ai_home }}/torch-constraints.txt"
+        content: "{{ torch_packages | join('\n') }}\n"
+        mode: '0644'
+      become_user: "{{ ai_user }}"
+
+    - name: Install ComfyUI's requirements
+      ansible.builtin.pip:
+        requirements: "{{ ai_home }}/ComfyUI/requirements.txt"
+        virtualenv: "{{ ai_home }}/comfyui-venv"
+        extra_args: "-c {{ ai_home }}/torch-constraints.txt --extra-index-url {{ torch_index }}"
+      become_user: "{{ ai_user }}"
+      notify: restart comfyui
+
+    - name: Install the ComfyUI systemd unit
+      ansible.builtin.template:
+        src: "{{ playbook_dir }}/../local_configs/framework-desktop/comfyui.service.j2"
+        dest: /etc/systemd/system/comfyui.service
+        mode: '0644'
+      notify: restart comfyui
+
+    # ---------------- Network and services ----------------
+    - name: Let the LAN reach llama-server and ComfyUI through ufw
+      community.general.ufw:
+        rule: allow
+        port: "{{ item }}"
+        proto: tcp
+        from_ip: "{{ lan_cidr }}"
+        comment: local AI
+      loop: ["{{ llama_port }}", "{{ comfyui_port }}"]
+
+    - name: Start llama-server and ComfyUI, and start them at boot
+      ansible.builtin.systemd_service:
+        name: "{{ item }}"
+        enabled: yes
+        state: started
+        daemon_reload: yes
+      loop: [llama-server, comfyui]
+
+    - name: Apply pending restarts before any reboot
+      ansible.builtin.meta: flush_handlers
+
+    # ---------------- Reboot and check ----------------
+    - name: Reboot to apply the new GTT limit (all cluster apps go down for a few minutes)
+      ansible.builtin.reboot:
+        msg: "Rebooting to apply the new GPU memory (GTT) limit"
+        reboot_timeout: 900
+      when: ttm_conf.changed
+
+    - name: Read the GTT size the GPU sees
+      ansible.builtin.slurp:
+        src: /sys/class/drm/card1/device/mem_info_gtt_total
+      register: gtt_total
+
+    - name: Show the GTT size
+      ansible.builtin.debug:
+        msg: "GPU GTT total: {{ ((gtt_total.content | b64decode | int) / 1073741824) | round(1) }} GiB (target {{ gtt_pages * 4096 // 1073741824 }} GiB)"
+
+  handlers:
+    - name: restart llama-server
+      ansible.builtin.systemd_service:
+        name: llama-server
+        state: restarted
+        daemon_reload: yes
+
+    - name: restart comfyui
+      ansible.builtin.systemd_service:
+        name: comfyui
+        state: restarted
+        daemon_reload: yes

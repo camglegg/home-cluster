@@ -1,0 +1,15 @@
+# Description: Ansible inventory for the Framework Desktop (single-node MicroK8s host, local AI).
+# Kept apart from inventory/hosts so the old LXD playbooks (hosts: all) can never reach this box.
+# Run: ansible-playbook -i inventory/framework playbooks/local_ai.yml -K
+
+[framework]
+framework-desktop ansible_host=192.168.0.126
+
+[framework:vars]
+ansible_user=camglegg
+ansible_ssh_private_key_file=~/.ssh/id_rsa
+ansible_ssh_common_args='-o IdentitiesOnly=yes'
+ansible_python_interpreter=/usr/bin/python3
+# Ubuntu 25.10 defaults to sudo-rs, whose password prompt Ansible can't match
+# (ansible/ansible#85837, Launchpad #2122414). Classic sudo is still installed as sudo.ws.
+ansible_become_exe=sudo.ws
