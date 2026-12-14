@@ -2,7 +2,7 @@
 #   - lets the GPU use 96 GiB of system RAM (GTT), then reboots if that changed
 #   - llama-server (llama.cpp on Vulkan/RADV): OpenAI-compatible API on :8080
 #   - ComfyUI (PyTorch on ROCm, AMD's gfx1151 wheels): image and 3D generation on :8188,
-#     with the ComfyUI-3D-rocm node pack for image -> PBR-textured 3D models, and FLUX 3 Image Klein
+#     with the ComfyUI-3D-rocm node pack and Pixal3D for image -> PBR-textured 3D models, and FLUX 3 Image Klein
 # Both run as systemd services under the "ai" user; models live under /srv/ai.
 #
 # Run from the repo root (asks for camglegg's sudo password):
@@ -97,6 +97,20 @@
         file: text_encoders/qwen3.5_9b_flux3_prompt_upsampler_bf16.safetensors  # expands short prompts into captions
       - repo: black-forest-labs/flux-3-image-klein-comfy
         file: vae/flux2-vae.safetensors
+      # Pixal3D (Tencent ARC, MIT), image or 4-view turnaround to a textured, UV-unwrapped mesh, ~30 GB at bf16. Its
+      # image encoder is Meta's DINOv3 (DINOv3 License: commercial use allowed, no notice needed for shipped meshes).
+      - repo: Comfy-Org/Pixal3D
+        file: diffusion_models/pixal3d_bf16.safetensors                  # single image
+      - repo: Comfy-Org/Pixal3D
+        file: diffusion_models/pixal3d_multiview_bf16.safetensors        # front/back/left/right views
+      - repo: Comfy-Org/Pixal3D
+        file: clip_vision/dino_v3_L_naf_fp32.safetensors
+      - repo: Comfy-Org/Pixal3D
+        file: vae/trellis_2_shape_vae_bf16.safetensors
+      - repo: Comfy-Org/Pixal3D
+        file: vae/trellis_2_texture_vae_bf16.safetensors
+      - repo: Comfy-Org/MoGe
+        file: geometry_estimation/moge_2_vitl_normal_fp16.safetensors    # estimates the input image's field of view
 
   tasks:
     # ---------------- GPU memory ----------------
