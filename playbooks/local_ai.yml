@@ -11,6 +11,8 @@
 # The reboot takes every MicroK8s app on this box down for a few minutes.
 - hosts: framework
   become: yes
+  # Restart changed services even when a later task fails, or the next run sees no change and never restarts them
+  force_handlers: true
   vars:
     # GTT ceiling in 4 KiB pages. 96 GiB = 96 * 262144. The kernel default is half of RAM.
     gtt_pages: 25165824
