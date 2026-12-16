@@ -27,7 +27,7 @@
     llama_build: b13267
     llama_sha256: b91f950c9b3329854237c8eb530081897964c5c2fad1d5fd97aad05754e1c9ea
     llama_port: 8080
-    # One model at a time: Qwen3.8 Flash-Next alone takes ~70 GB, so a second model next to it would not fit.
+    # One model at a time: Qwen3.8 Flash-Next alone takes ~90 GB, so a second model next to it would not fit.
     llama_models_max: 1
     llama_sleep_idle_seconds: 1800
     llama_models:
@@ -41,8 +41,9 @@
         ctx: 65536
         needs_room: true                     # ai-take-turns restarts an idle ComfyUI when this loads
       # Coding model for opencode: 177B (6B active), Unsloth's UD-IQ4_XS, 94 GB in four parts, downloaded by the
-      # playbook. llama.cpp keeps its 27 GiB n-gram table in CPU memory, read from the file as needed, so the GPU
-      # holds ~53 GiB of weights. Only 12 of its 48 layers use attention (2 KV heads), so its full 262K context is cheap.
+      # playbook. llama.cpp keeps its 27 GiB n-gram table in system RAM, so the GPU holds ~53 GiB of weights. Only 12
+      # of its 48 layers use attention (2 KV heads), so its full 262K context adds ~9 GiB. Measured 16 Dec 2026: 63 GiB
+      # of GPU memory and ~90 GiB of RAM in all once loaded, leaving ~12 GiB free.
       - name: qwen3.8-flash-next
         hf_repo: unsloth/Qwen3.8-Flash-Next-GGUF
         revision: f5d175de2cf7f720d45d6064019a81fcf056e986
