@@ -52,7 +52,11 @@
           - UD-IQ4_XS/Qwen3.8-Flash-Next-UD-IQ4_XS-00002-of-00004.gguf
           - UD-IQ4_XS/Qwen3.8-Flash-Next-UD-IQ4_XS-00003-of-00004.gguf
           - UD-IQ4_XS/Qwen3.8-Flash-Next-UD-IQ4_XS-00004-of-00004.gguf
-        ctx: 262144                          # the model's maximum
+        # 262K (the model's maximum) split into three fixed slots of ~87K, so three opencode agents can run at once;
+        # opencode's limit.context must stay under that. Without a set slot count, llama-server shares one pool
+        # between all requests, and three agents' contexts added up past it and failed (16 Dec 2026).
+        ctx: 262144
+        parallel: 3
         needs_room: true
 
     comfyui_version: v0.48.0

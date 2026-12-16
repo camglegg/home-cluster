@@ -13,5 +13,8 @@ hf-repo = {{ m.hf_repo }}
 hf-file = {{ m.hf_file }}
 {% endif %}
 c = {{ m.ctx }}
+{% if m.parallel is defined %}
+parallel = {{ m.parallel }}
+{% endif %}
 
 {% endfor %}
