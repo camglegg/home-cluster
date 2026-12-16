@@ -25,7 +25,8 @@
     llama_build: b13267
     llama_sha256: b91f950c9b3329854237c8eb530081897964c5c2fad1d5fd97aad05754e1c9ea
     llama_port: 8080
-    llama_models_max: 2
+    # One model at a time: Qwen3.8 Flash-Next alone takes ~70 GB, so a second model next to it would not fit.
+    llama_models_max: 1
     llama_sleep_idle_seconds: 1800
     llama_models:
       - name: gpt-oss-20b
@@ -36,6 +37,18 @@
         hf_repo: ggml-org/gpt-oss-120b-GGUF
         hf_file: gpt-oss-120b-MXFP4.gguf     # ~63 GB
         ctx: 65536
+      # Coding model for opencode: 177B (6B active), Unsloth's UD-IQ4_XS, 94 GB in four parts, downloaded by the
+      # playbook. llama.cpp keeps its 27 GiB n-gram table in CPU memory, read from the file as needed, so the GPU
+      # holds ~60 GiB of weights. Only 12 of its 48 layers use attention (2 KV heads), so 128K of context is ~4 GB.
+      - name: qwen3.8-flash-next
+        hf_repo: unsloth/Qwen3.8-Flash-Next-GGUF
+        revision: f5d175de2cf7f720d45d6064019a81fcf056e986
+        files:
+          - UD-IQ4_XS/Qwen3.8-Flash-Next-UD-IQ4_XS-00001-of-00004.gguf
+          - UD-IQ4_XS/Qwen3.8-Flash-Next-UD-IQ4_XS-00002-of-00004.gguf
+          - UD-IQ4_XS/Qwen3.8-Flash-Next-UD-IQ4_XS-00003-of-00004.gguf
+          - UD-IQ4_XS/Qwen3.8-Flash-Next-UD-IQ4_XS-00004-of-00004.gguf
+        ctx: 131072
 
     comfyui_version: v0.48.0
     comfyui_port: 8188
@@ -343,6 +356,25 @@
       loop: "{{ comfyui_hf_files }}"
       loop_control:
         label: "{{ item.file | basename }}"
+      become_user: "{{ ai_user }}"
+
+    - name: Download the llama-server models that are too big to fetch on first request
+      ansible.builtin.command:
+        argv:
+          - "{{ ai_home }}/comfyui-venv/bin/python"
+          - -c
+          - |
+            import sys
+            from huggingface_hub import hf_hub_download
+            hf_hub_download(repo_id=sys.argv[1], filename=sys.argv[2], revision=sys.argv[3], local_dir=sys.argv[4])
+          - "{{ item.0.hf_repo }}"
+          - "{{ item.1 }}"
+          - "{{ item.0.revision }}"
+          - "{{ ai_home }}/models/{{ item.0.hf_repo }}"
+        creates: "{{ ai_home }}/models/{{ item.0.hf_repo }}/{{ item.1 }}"
+      loop: "{{ llama_models | selectattr('files', 'defined') | subelements('files') }}"
+      loop_control:
+        label: "{{ item.1 | basename }}"
       become_user: "{{ ai_user }}"
 
     - name: Install the ComfyUI systemd unit
