@@ -375,7 +375,8 @@
       become_user: "{{ ai_user }}"
 
     # Plain HTTPS rather than Hugging Face's Xet transfer: Xet's access token expired half an hour into one part
-    # (401 from cas-server.xethub.hf.co, 16 Dec 2026). A retry resumes from the partial file.
+    # (401 from cas-server.xethub.hf.co, 16 Dec 2026). force_download starts a part afresh instead of resuming a partial
+    # file another transfer left; `creates` still skips the parts that finished.
     - name: Download the llama-server models that are too big to fetch on first request
       ansible.builtin.command:
         argv:
@@ -384,7 +385,8 @@
           - |
             import sys
             from huggingface_hub import hf_hub_download
-            hf_hub_download(repo_id=sys.argv[1], filename=sys.argv[2], revision=sys.argv[3], local_dir=sys.argv[4])
+            hf_hub_download(repo_id=sys.argv[1], filename=sys.argv[2], revision=sys.argv[3], local_dir=sys.argv[4],
+                            force_download=True)
           - "{{ item.0.hf_repo }}"
           - "{{ item.1 }}"
           - "{{ item.0.revision }}"
