@@ -37,6 +37,7 @@
         hf_repo: ggml-org/gpt-oss-120b-GGUF
         hf_file: gpt-oss-120b-MXFP4.gguf     # ~63 GB
         ctx: 65536
+        needs_room: true                     # ComfyUI unloads its models when this loads (ai-take-turns)
       # Coding model for opencode: 177B (6B active), Unsloth's UD-IQ4_XS, 94 GB in four parts, downloaded by the
       # playbook. llama.cpp keeps its 27 GiB n-gram table in CPU memory, read from the file as needed, so the GPU
       # holds ~60 GiB of weights. Only 12 of its 48 layers use attention (2 KV heads), so 128K of context is ~4 GB.
@@ -49,6 +50,7 @@
           - UD-IQ4_XS/Qwen3.8-Flash-Next-UD-IQ4_XS-00003-of-00004.gguf
           - UD-IQ4_XS/Qwen3.8-Flash-Next-UD-IQ4_XS-00004-of-00004.gguf
         ctx: 131072
+        needs_room: true
 
     comfyui_version: v0.48.0
     comfyui_port: 8188
@@ -246,6 +248,20 @@
         mode: '0644'
       notify: restart llama-server
 
+    - name: Install ai-take-turns, which frees ComfyUI's models when llama-server loads a big one
+      ansible.builtin.copy:
+        src: "{{ playbook_dir }}/../local_configs/framework-desktop/ai-take-turns.py"
+        dest: /usr/local/bin/ai-take-turns
+        mode: '0755'
+      notify: restart ai-take-turns
+
+    - name: Install the ai-take-turns systemd unit
+      ansible.builtin.template:
+        src: "{{ playbook_dir }}/../local_configs/framework-desktop/ai-take-turns.service.j2"
+        dest: /etc/systemd/system/ai-take-turns.service
+        mode: '0644'
+      notify: restart ai-take-turns
+
     # ---------------- ComfyUI ----------------
     - name: Check out ComfyUI {{ comfyui_version }}
       ansible.builtin.git:
@@ -370,8 +386,8 @@
           - "{{ item.0.hf_repo }}"
           - "{{ item.1 }}"
           - "{{ item.0.revision }}"
-          - "{{ ai_home }}/models/{{ item.0.hf_repo }}"
-        creates: "{{ ai_home }}/models/{{ item.0.hf_repo }}/{{ item.1 }}"
+          - "{{ ai_home }}/gguf/{{ item.0.hf_repo }}"
+        creates: "{{ ai_home }}/gguf/{{ item.0.hf_repo }}/{{ item.1 }}"
       loop: "{{ llama_models | selectattr('files', 'defined') | subelements('files') }}"
       loop_control:
         label: "{{ item.1 | basename }}"
@@ -394,13 +410,13 @@
         comment: local AI
       loop: ["{{ llama_port }}", "{{ comfyui_port }}"]
 
-    - name: Start llama-server and ComfyUI, and start them at boot
+    - name: Start llama-server, ComfyUI and ai-take-turns, and start them at boot
       ansible.builtin.systemd_service:
         name: "{{ item }}"
         enabled: yes
         state: started
         daemon_reload: yes
-      loop: [llama-server, comfyui]
+      loop: [llama-server, comfyui, ai-take-turns]
 
     - name: Apply pending restarts before any reboot
       ansible.builtin.meta: flush_handlers
@@ -431,5 +447,11 @@
     - name: restart comfyui
       ansible.builtin.systemd_service:
         name: comfyui
+        state: restarted
+        daemon_reload: yes
+
+    - name: restart ai-take-turns
+      ansible.builtin.systemd_service:
+        name: ai-take-turns
         state: restarted
         daemon_reload: yes

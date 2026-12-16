@@ -1,0 +1,14 @@
+# Managed by Ansible (home-cluster/playbooks/local_ai.yml)
+[Unit]
+Description=Free ComfyUI's models when llama-server loads a big model
+After=llama-server.service comfyui.service
+
+[Service]
+User={{ ai_user }}
+Group={{ ai_user }}
+ExecStart=/usr/bin/python3 /usr/local/bin/ai-take-turns --llama http://127.0.0.1:{{ llama_port }} --comfyui http://127.0.0.1:{{ comfyui_port }} --models {{ llama_models | selectattr('needs_room', 'defined') | selectattr('needs_room') | map(attribute='name') | join(' ') }}
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

@@ -7,7 +7,7 @@ version = 1
 [{{ m.name }}]
 {% if m.files is defined %}
 ; downloaded by the playbook; llama.cpp finds the other parts next to the first
-model = {{ ai_home }}/models/{{ m.hf_repo }}/{{ m.files[0] }}
+model = {{ ai_home }}/gguf/{{ m.hf_repo }}/{{ m.files[0] }}
 {% else %}
 hf-repo = {{ m.hf_repo }}
 hf-file = {{ m.hf_file }}
