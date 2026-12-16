@@ -42,7 +42,7 @@
         needs_room: true                     # ai-take-turns restarts an idle ComfyUI when this loads
       # Coding model for opencode: 177B (6B active), Unsloth's UD-IQ4_XS, 94 GB in four parts, downloaded by the
       # playbook. llama.cpp keeps its 27 GiB n-gram table in CPU memory, read from the file as needed, so the GPU
-      # holds ~60 GiB of weights. Only 12 of its 48 layers use attention (2 KV heads), so 128K of context is ~4 GB.
+      # holds ~53 GiB of weights. Only 12 of its 48 layers use attention (2 KV heads), so its full 262K context is cheap.
       - name: qwen3.8-flash-next
         hf_repo: unsloth/Qwen3.8-Flash-Next-GGUF
         revision: f5d175de2cf7f720d45d6064019a81fcf056e986
@@ -51,7 +51,7 @@
           - UD-IQ4_XS/Qwen3.8-Flash-Next-UD-IQ4_XS-00002-of-00004.gguf
           - UD-IQ4_XS/Qwen3.8-Flash-Next-UD-IQ4_XS-00003-of-00004.gguf
           - UD-IQ4_XS/Qwen3.8-Flash-Next-UD-IQ4_XS-00004-of-00004.gguf
-        ctx: 131072
+        ctx: 262144                          # the model's maximum
         needs_room: true
 
     comfyui_version: v0.48.0
