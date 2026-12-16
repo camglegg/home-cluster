@@ -39,7 +39,7 @@
         hf_repo: ggml-org/gpt-oss-120b-GGUF
         hf_file: gpt-oss-120b-MXFP4.gguf     # ~63 GB
         ctx: 65536
-        needs_room: true                     # ComfyUI unloads its models when this loads (ai-take-turns)
+        needs_room: true                     # ai-take-turns restarts an idle ComfyUI when this loads
       # Coding model for opencode: 177B (6B active), Unsloth's UD-IQ4_XS, 94 GB in four parts, downloaded by the
       # playbook. llama.cpp keeps its 27 GiB n-gram table in CPU memory, read from the file as needed, so the GPU
       # holds ~60 GiB of weights. Only 12 of its 48 layers use attention (2 KV heads), so 128K of context is ~4 GB.
@@ -250,7 +250,7 @@
         mode: '0644'
       notify: restart llama-server
 
-    - name: Install ai-take-turns, which frees ComfyUI's models when llama-server loads a big one
+    - name: Install ai-take-turns, which restarts an idle ComfyUI when llama-server loads a big model
       ansible.builtin.copy:
         src: "{{ playbook_dir }}/../local_configs/framework-desktop/ai-take-turns.py"
         dest: /usr/local/bin/ai-take-turns

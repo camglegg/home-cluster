@@ -1,6 +1,6 @@
 # Managed by Ansible (home-cluster/playbooks/local_ai.yml)
 [Unit]
-Description=Free ComfyUI's models when llama-server loads a big model
+Description=Restart an idle ComfyUI to free its memory when llama-server loads a big model
 After=llama-server.service comfyui.service
 
 [Service]
