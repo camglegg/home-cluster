@@ -12,7 +12,10 @@ WorkingDirectory={{ ai_home }}
 Environment=LLAMA_CACHE={{ ai_home }}/models
 # Router mode: no model on the command line; models come from the preset file and load on
 # the first request that names them. Idle models are unloaded to free memory for ComfyUI.
-ExecStart=/opt/llama.cpp/current/llama-server --host 0.0.0.0 --port {{ llama_port }} --models-preset /etc/llama-server/models.ini --models-max {{ llama_models_max }} --sleep-idle-seconds {{ llama_sleep_idle_seconds }}
+# Every request but /health and the web UI's page needs the API key. The file is root-only; systemd copies it
+# to %d (/run/credentials/llama-server.service), where only this service can read it.
+LoadCredential=api-key:/etc/llama-server/api-key
+ExecStart=/opt/llama.cpp/current/llama-server --host 0.0.0.0 --port {{ llama_port }} --api-key-file %d/api-key --models-preset /etc/llama-server/models.ini --models-max {{ llama_models_max }} --sleep-idle-seconds {{ llama_sleep_idle_seconds }}
 Restart=on-failure
 RestartSec=5
 
