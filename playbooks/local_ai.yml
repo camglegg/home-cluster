@@ -58,6 +58,20 @@
         ctx: 262144
         parallel: 3
         needs_room: true
+      # Lighter coding model for opencode while ComfyUI needs the memory: 35B (3B active), Apache 2.0, same qwen4exp
+      # architecture as Flash-Next. Unsloth's UD-IQ4_XS, 32 GB in two parts: the second is the 11.5 GB n-gram table
+      # (per_layer_token_embd), which llama.cpp keeps in system RAM by itself. 11 of its 41 layers use attention, so
+      # the full 262K adds ~8 GiB; estimated ~40 GiB in all once loaded (not yet measured). Same three ~87K slots as
+      # Flash-Next, so an opencode session can switch between them without overflowing. No needs_room: it runs
+      # beside ComfyUI.
+      - name: qwen4-35b-a3b
+        hf_repo: unsloth/Qwen4-35B-A3B-GGUF
+        revision: 3260a77d6f04ad2a5b227b1915b6a1d148140fad
+        files:
+          - UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf
+          - UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00002-of-00002.gguf
+        ctx: 262144
+        parallel: 3
 
     comfyui_version: v0.48.0
     comfyui_port: 8188
