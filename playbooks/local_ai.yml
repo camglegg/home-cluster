@@ -58,6 +58,32 @@
         ctx: 262144
         parallel: 3
         needs_room: true
+      # Lighter coding model for opencode while ComfyUI needs the memory: 35B (3B active), Apache 2.0, same qwen4exp
+      # architecture as Flash-Next. Unsloth's UD-IQ4_XS, 32 GB in two parts: the second is the 11.5 GB n-gram table
+      # (per_layer_token_embd), which llama.cpp keeps in system RAM by itself. Measured 18 Dec 2026 at 262K: 18 GiB
+      # of weights in GTT and 11 GiB in system RAM, plus the KV cache (~25 KB a token, ~6 GiB here) and compute
+      # buffers in the GPU's 8 GiB of BIOS-reserved VRAM: ~36 GiB in all, ~52 tok/s. Same three ~87K slots as
+      # Flash-Next, so an opencode session can switch between them without overflowing. No needs_room: it runs
+      # beside ComfyUI.
+      - &qwen4_35b
+        name: qwen4-35b-a3b
+        hf_repo: unsloth/Qwen4-35B-A3B-GGUF
+        revision: 3260a77d6f04ad2a5b227b1915b6a1d148140fad
+        files:
+          - UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf
+          - UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00002-of-00002.gguf
+        ctx: 262144
+        parallel: 3
+      # The same file with Qwen4's full native context (1,048,576 tokens, plain RoPE, so no YaRN) as one slot, for a
+      # single long session. Its KV cache needs ~25 GiB at 1M, so with the weights it takes ~56 GiB (estimated): too
+      # much beside ComfyUI's big models, so loading it restarts an idle ComfyUI. Reading a prompt slows as the
+      # context grows: ~1,000 tok/s at 9K and ~770 tok/s over 71K (18 Dec 2026), so a full 1M from empty takes
+      # well over an hour, and the 30-minute idle sleep drops what it has read.
+      - <<: *qwen4_35b
+        name: qwen4-35b-a3b-1m
+        ctx: 1048576
+        parallel: 1
+        needs_room: true
 
     comfyui_version: v0.48.0
     comfyui_port: 8188
