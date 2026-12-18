@@ -22,4 +22,13 @@ Files related to my home cluster
 ansible-playbook -i inventory/framework playbooks/local_ai.yml -K
 ```
 
+**llama-server's API key.** Every request to llama-server needs a key, except `/health` and the web UI's page. The playbook makes the key once on the server (`/etc/llama-server/api-key`, readable only by root; systemd hands llama-server and `ai-take-turns` their own copy) and copies it to `~/.config/llama-server/api-key` (mode 600, outside this repo) on the computer that runs the playbook. Clients send it as `Authorization: Bearer <key>`:
+
+- **opencode:** `"apiKey": "{file:~/.config/llama-server/api-key}"` in the provider's `options`.
+- **The web UI** at http://192.168.0.126:8080: paste it under *Settings → General → API Key*.
+- **A phone app:** the base URL is `http://192.168.0.126:8080/v1`. `qrencode -t ansiutf8 < ~/.config/llama-server/api-key` shows the key as a QR code to scan, so it needn't be typed.
+- **curl:** `curl -H "Authorization: Bearer $(cat ~/.config/llama-server/api-key)" http://192.168.0.126:8080/v1/models`
+
+To change the key, delete `/etc/llama-server/api-key` on the server, run the playbook again, and give the clients the new one. The key travels over plain HTTP, so anyone who can watch the LAN's traffic can read it: keep port 8080 closed to the internet, and to use llama-server away from home, put a VPN or HTTPS (through Traefik) in front of it first.
+
 Versions (llama.cpp build, ComfyUI tag, torch wheels) and models are pinned in the playbook's `vars`. AMD also recommends shrinking the BIOS VRAM reservation (currently 8 GB) to 0.5 GB; that can only be done at the machine.

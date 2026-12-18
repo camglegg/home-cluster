@@ -1,6 +1,7 @@
 # Set up framework-desktop (Ryzen AI Max+ 395, Radeon 8060S / gfx1151, 128 GB) to run local AI:
 #   - lets the GPU use 96 GiB of system RAM (GTT), then reboots if that changed
-#   - llama-server (llama.cpp on Vulkan/RADV): OpenAI-compatible API on :8080
+#   - llama-server (llama.cpp on Vulkan/RADV): OpenAI-compatible API on :8080, behind an API key that the playbook
+#     makes on the server and copies to ~/.config/llama-server/api-key on the computer that runs it
 #   - ComfyUI (PyTorch on ROCm, AMD's gfx1151 wheels): image and 3D generation on :8188,
 #     with the ComfyUI-3D-rocm node pack and Pixal3D for image -> PBR-textured 3D models, and FLUX 3 Image Klein
 # Both run as systemd services under the "ai" user; models live under /srv/ai.
@@ -27,6 +28,8 @@
     llama_build: b13267
     llama_sha256: b91f950c9b3329854237c8eb530081897964c5c2fad1d5fd97aad05754e1c9ea
     llama_port: 8080
+    # Where the playbook keeps a copy of llama-server's API key on the computer that runs it (never in this repo).
+    llama_api_key_local: "{{ lookup('env', 'HOME') }}/.config/llama-server/api-key"
     # One model at a time: Qwen3.8 Flash-Next alone takes ~90 GB, so a second model next to it would not fit.
     llama_models_max: 1
     llama_sleep_idle_seconds: 1800
@@ -247,6 +250,37 @@
         dest: /etc/llama-server/models.ini
         mode: '0644'
       notify: restart llama-server
+
+    # The key lives on the server, readable only by root; systemd hands llama-server and ai-take-turns their own
+    # copy (LoadCredential), so it never appears on a command line. To change it, delete the file and run again.
+    - name: Make llama-server's API key, once
+      ansible.builtin.shell: umask 077 && python3 -c 'import secrets; print(secrets.token_urlsafe(32))' > /etc/llama-server/api-key
+      args:
+        creates: /etc/llama-server/api-key
+      notify: [restart llama-server, restart ai-take-turns]
+
+    - name: Read the API key
+      ansible.builtin.slurp:
+        src: /etc/llama-server/api-key
+      register: llama_api_key
+      no_log: true
+
+    - name: Make a private folder for the key on this computer
+      ansible.builtin.file:
+        path: "{{ llama_api_key_local | dirname }}"
+        state: directory
+        mode: '0700'
+      delegate_to: localhost
+      become: false
+
+    - name: Copy the key to {{ llama_api_key_local }} for opencode and other clients
+      ansible.builtin.copy:
+        content: "{{ llama_api_key.content | b64decode | trim }}"
+        dest: "{{ llama_api_key_local }}"
+        mode: '0600'
+      delegate_to: localhost
+      become: false
+      no_log: true
 
     - name: Install the llama-server systemd unit
       ansible.builtin.template:

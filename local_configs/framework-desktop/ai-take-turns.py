@@ -11,20 +11,25 @@ model to sleep after its --sleep-idle-seconds, which hands the memory back.
 It restarts ComfyUI rather than calling ComfyUI's /free: that first copies the weights to system RAM, which on
 this unified-memory box doubles them for a moment, and on 16 Dec 2026 it ran the box out of memory. Ending the
 process frees them at once, and systemd starts ComfyUI again (Restart=always).
+
+llama-server's model list needs its API key, which systemd passes in as a file (--llama-key-file).
 """
 import argparse, json, os, signal, subprocess, sys, time, urllib.request
 
 p = argparse.ArgumentParser()
 p.add_argument("--llama", default="http://127.0.0.1:8080")
+p.add_argument("--llama-key-file", help="file holding llama-server's API key")
 p.add_argument("--comfyui", default="http://127.0.0.1:8188")
 p.add_argument("--models", nargs="+", required=True, help="llama-server model ids that need ComfyUI's memory")
 p.add_argument("--grace", type=float, default=60, help="seconds ComfyUI stays idle after a job before a restart")
 p.add_argument("--interval", type=float, default=2.0)
 a = p.parse_args()
+key = open(a.llama_key_file).read().strip() if a.llama_key_file else None
 
 
-def get(url):
-    with urllib.request.urlopen(url, timeout=10) as r:
+def get(url, key=None):
+    req = urllib.request.Request(url, headers={"Authorization": f"Bearer {key}"} if key else {})
+    with urllib.request.urlopen(req, timeout=10) as r:
         return json.loads(r.read())
 
 
@@ -42,11 +47,13 @@ used = True           # whether ComfyUI may hold models: unknown at start, so as
 idle_since = time.monotonic()
 while True:
     try:
-        states = {m["id"]: m.get("status", {}).get("value") for m in get(a.llama + "/models")["data"]}
+        states = {m["id"]: m.get("status", {}).get("value") for m in get(a.llama + "/models", key)["data"]}
         holding = [m for m in a.models if states.get(m) in ("loading", "loaded")]
         q = get(a.comfyui + "/queue")
         busy = bool(q["queue_running"] or q["queue_pending"])
-    except (OSError, ValueError, KeyError):
+    except (OSError, ValueError, KeyError) as e:
+        if getattr(e, "code", None) == 401:
+            sys.exit("llama-server refused the API key in --llama-key-file")
         time.sleep(a.interval)   # one of them is (re)starting; try again
         continue
     now = time.monotonic()
